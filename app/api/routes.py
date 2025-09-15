@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from app.infrastructure.mongo_repository import MongoRepository
 from app.infrastructure.qdrant_repository import QdrantRepository
 from app.infrastructure.embeddings import EmbeddingService
@@ -9,11 +9,11 @@ from app.services.sql_to_mongo_service import SQLToMongoService
 from app.services.ingest_service import IngestionService
 from app.services.retrieval_service import RetrievalService
 from app.services.chat_service import ChatService
+from app.services.upload_service import UploadService
 
 from .schemas import ChatRequest, ChatResponse, SQLToMongoRequest
 import json
 import os
-
 
 router = APIRouter(prefix="/api")
 
@@ -68,3 +68,27 @@ def chat(body: ChatRequest):
     services = get_services()
     res = services["chat_repo"].handle_chat(body.question)
     return {"answer": res["answer"]}
+
+
+@router.post("/upload-resource")
+async def upload_resource(
+    file: UploadFile = None,
+    url: str = Form(None),
+    collection_name: str = Form("uploaded_docs")
+):
+    services = get_services()
+    upload_service = UploadService(services["qdrant"], services["embedder"])
+
+    if file:
+        file_path = f"temp_{file.filename}"
+        with open(file_path, "wb") as f:
+            f.write(await file.read())
+        res = upload_service.upload_file(file_path, collection_name)
+        os.remove(file_path)
+        return res
+
+    elif url:
+        return upload_service.upload_url(url, collection_name)
+
+    else:
+        return {"error": "Provide either a file or a URL."}
