@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
+
 from app.infrastructure.mongo_repository import MongoRepository
-from app.infrastructure.qdrant_repository import QdrantRepository
-from app.infrastructure.embeddings import EmbeddingService
 from app.infrastructure.chat_repository import ChatRepository
-from app.infrastructure.llm import LLMService
 from app.infrastructure.sql_to_mongo_repository import SQLToMongoRepository
+
 from app.services.sql_to_mongo_service import SQLToMongoService
 from app.services.ingest_service import IngestionService
 from app.services.retrieval_service import RetrievalService
 from app.services.chat_service import ChatService
 from app.services.upload_service import UploadService
+
+from app.services.qdrant_service import QdrantService
+from app.services.llm import LLMService
+from app.infrastructure.embeddings import EmbeddingService
 
 from .schemas import ChatRequest, ChatResponse, SQLToMongoRequest
 import json
@@ -20,14 +23,14 @@ router = APIRouter(prefix="/api")
 
 def get_services():
     mongo = MongoRepository()
-    qdrant = QdrantRepository()
+    qdrant = QdrantService()
     embedder = EmbeddingService()
     llm = LLMService()
     ingest = IngestionService(mongo, qdrant, embedder)
     retr = RetrievalService(qdrant, embedder)
     chat_service = ChatService(retr, llm)
     chat_repo = ChatRepository(chat_service)   
-    return {"mongo": mongo, "qdrant": qdrant, "ingest": ingest, "retr": retr, "chat": chat, "chat_repo": chat_repo}
+    return {"mongo": mongo, "qdrant": qdrant, "ingest": ingest, "embedder": embedder, "retr": retr, "chat": chat, "chat_repo": chat_repo}
 
 
 @router.post("/sql-to-mongo")
@@ -41,6 +44,7 @@ def sql_to_mongo(body: SQLToMongoRequest):
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result["message"])
     return result
+
 
 @router.post("/seed")
 def seed(request: Request):
@@ -68,27 +72,3 @@ def chat(body: ChatRequest):
     services = get_services()
     res = services["chat_repo"].handle_chat(body.question)
     return {"answer": res["answer"]}
-
-
-@router.post("/upload-resource")
-async def upload_resource(
-    file: UploadFile = None,
-    url: str = Form(None),
-    collection_name: str = Form("uploaded_docs")
-):
-    services = get_services()
-    upload_service = UploadService(services["qdrant"], services["embedder"])
-
-    if file:
-        file_path = f"temp_{file.filename}"
-        with open(file_path, "wb") as f:
-            f.write(await file.read())
-        res = upload_service.upload_file(file_path, collection_name)
-        os.remove(file_path)
-        return res
-
-    elif url:
-        return upload_service.upload_url(url, collection_name)
-
-    else:
-        return {"error": "Provide either a file or a URL."}
